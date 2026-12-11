@@ -36,7 +36,7 @@ export async function requireAdmin(): Promise<User> {
 
 /** Starts a session and sets its cookie. Call only from Server Actions or Route Handlers. */
 export async function startSession(userId: number): Promise<void> {
-  const { id, expiresAt } = createSession(getDb(), userId, new Date());
+  const { id, expiresAt } = await createSession(getDb(), userId, new Date());
   (await cookies()).set(SESSION_COOKIE, id, {
     httpOnly: true,
     sameSite: "lax",
@@ -50,6 +50,6 @@ export async function startSession(userId: number): Promise<void> {
 export async function endSession(): Promise<void> {
   const jar = await cookies();
   const sessionId = jar.get(SESSION_COOKIE)?.value;
-  if (sessionId) deleteSession(getDb(), sessionId);
+  if (sessionId) await deleteSession(getDb(), sessionId);
   jar.delete(SESSION_COOKIE);
 }

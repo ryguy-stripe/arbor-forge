@@ -18,7 +18,7 @@ export const metadata: Metadata = { title: "My appointments" };
 async function Appointments() {
   const customer = await requireCustomer();
   const now = new Date();
-  const appointments = customerAppointmentList(listAppointmentsForCustomer(getDb(), customer.id), todayLocal(now));
+  const appointments = customerAppointmentList(await listAppointmentsForCustomer(getDb(), customer.id), todayLocal(now));
   if (appointments.length === 0) {
     return (
       <EmptyState

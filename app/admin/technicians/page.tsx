@@ -14,7 +14,8 @@ export const metadata: Metadata = { title: "Technicians" };
 async function Technicians() {
   await requireAdmin();
   const db = getDb();
-  return <TechniciansAdmin technicians={listTechnicians(db)} services={listServices(db, { activeOnly: false })} />;
+  const [technicians, services] = await Promise.all([listTechnicians(db), listServices(db, { activeOnly: false })]);
+  return <TechniciansAdmin technicians={technicians} services={services} />;
 }
 
 export default function AdminTechniciansPage() {

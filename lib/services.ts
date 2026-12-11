@@ -1,4 +1,4 @@
-import type { Db } from "@/lib/db";
+import type { DbConnection } from "@/lib/db";
 
 export type Service = {
   id: number;
@@ -35,38 +35,38 @@ function validate(input: ServiceInput): ServiceInput {
   return { ...input, name, description: input.description.trim() };
 }
 
-export function listServices(db: Db, { activeOnly }: { activeOnly: boolean }): Service[] {
+export async function listServices(db: DbConnection, { activeOnly }: { activeOnly: boolean }): Promise<Service[]> {
   const sql = `SELECT * FROM services ${activeOnly ? "WHERE active = 1" : ""} ORDER BY id`;
-  return (db.prepare(sql).all() as ServiceRow[]).map(toService);
+  return (await db.prepare(sql).all<ServiceRow>()).map(toService);
 }
 
-export function getService(db: Db, id: number): Service | null {
-  const row = db.prepare("SELECT * FROM services WHERE id = ?").get(id) as ServiceRow | undefined;
+export async function getService(db: DbConnection, id: number): Promise<Service | null> {
+  const row = await db.prepare("SELECT * FROM services WHERE id = ?").get<ServiceRow>(id);
   return row ? toService(row) : null;
 }
 
-export function createService(db: Db, input: ServiceInput): Service {
+export async function createService(db: DbConnection, input: ServiceInput): Promise<Service> {
   const s = validate(input);
-  const { lastInsertRowid } = db
+  const { lastInsertRowid } = await db
     .prepare("INSERT INTO services (name, description, price_cents, duration_minutes) VALUES (?, ?, ?, ?)")
     .run(s.name, s.description, s.priceCents, s.durationMinutes);
-  return getService(db, Number(lastInsertRowid))!;
+  return (await getService(db, Number(lastInsertRowid)))!;
 }
 
-export function updateService(db: Db, id: number, input: ServiceInput): Service {
+export async function updateService(db: DbConnection, id: number, input: ServiceInput): Promise<Service> {
   const s = validate(input);
-  db.prepare("UPDATE services SET name = ?, description = ?, price_cents = ?, duration_minutes = ? WHERE id = ?").run(
+  await db.prepare("UPDATE services SET name = ?, description = ?, price_cents = ?, duration_minutes = ? WHERE id = ?").run(
     s.name,
     s.description,
     s.priceCents,
     s.durationMinutes,
     id,
   );
-  const updated = getService(db, id);
+  const updated = await getService(db, id);
   if (!updated) throw new ValidationError("Service not found");
   return updated;
 }
 
-export function setServiceActive(db: Db, id: number, active: boolean): void {
-  db.prepare("UPDATE services SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
+export async function setServiceActive(db: DbConnection, id: number, active: boolean): Promise<void> {
+  await db.prepare("UPDATE services SET active = ? WHERE id = ?").run(active ? 1 : 0, id);
 }

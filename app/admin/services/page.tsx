@@ -12,7 +12,7 @@ export const metadata: Metadata = { title: "Services" };
 
 async function Services() {
   await requireAdmin();
-  return <ServicesAdmin services={listServices(getDb(), { activeOnly: false })} />;
+  return <ServicesAdmin services={await listServices(getDb(), { activeOnly: false })} />;
 }
 
 export default function AdminServicesPage() {

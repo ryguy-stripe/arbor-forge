@@ -3,7 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { expect, test } from "vitest";
-import { createDb } from "@/lib/db";
+import { createDb, type Db } from "@/lib/db";
 
 // The appointments table as it was before the booked status existed.
 const LEGACY_APPOINTMENTS = `
@@ -62,27 +62,27 @@ function legacyDbPath() {
   return path;
 }
 
-const rows = (db: DatabaseSync) =>
-  db.prepare("SELECT id, status, amount_cents FROM appointments ORDER BY id").all() as { id: number; status: string; amount_cents: number }[];
+const rows = async (db: Db) =>
+  await db.prepare("SELECT id, status, amount_cents FROM appointments ORDER BY id").all() as { id: number; status: string; amount_cents: number }[];
 
-test("fresh database accepts booked and rejects pending_payment", () => {
+test("fresh database accepts booked and rejects pending_payment", async () => {
   const db = createDb(":memory:");
-  db.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (1, 'a@example.com', 'A', 'x', 'customer', 'now')");
-  db.exec("INSERT INTO services (id, name, description, price_cents, duration_minutes) VALUES (1, 'T', '', 100, 60)");
-  const insert = (status: string) =>
-    db
+  await db.exec("INSERT INTO users (id, email, name, password_hash, role, created_at) VALUES (1, 'a@example.com', 'A', 'x', 'customer', 'now')");
+  await db.exec("INSERT INTO services (id, name, description, price_cents, duration_minutes) VALUES (1, 'T', '', 100, 60)");
+  const insert = async (status: string) =>
+    await db
       .prepare(
         `INSERT INTO appointments (customer_id, service_id, date, slot, address, status, base_price_cents, premium_cents, amount_cents, created_at)
          VALUES (1, 1, '2026-12-14', '10-12', 'x', ?, 100, 0, 100, 'now')`,
       )
       .run(status);
-  expect(() => insert("booked")).not.toThrow();
-  expect(() => insert("pending_payment")).toThrow();
+  await expect(insert("booked")).resolves.toBeDefined();
+  await expect(insert("pending_payment")).rejects.toThrow();
 });
 
-test("legacy pending rows become booked or cancelled", () => {
+test("legacy pending rows become booked or cancelled", async () => {
   const db = createDb(legacyDbPath());
-  expect(rows(db)).toEqual([
+  expect(await rows(db)).toEqual([
     { id: 1, status: "booked", amount_cents: 35001 },
     { id: 2, status: "booked", amount_cents: 35002 },
     { id: 3, status: "cancelled", amount_cents: 35003 },
@@ -90,23 +90,23 @@ test("legacy pending rows become booked or cancelled", () => {
   ]);
 });
 
-test("migration keeps indexes and foreign keys", () => {
+test("migration keeps indexes and foreign keys", async () => {
   const db = createDb(legacyDbPath());
-  const indexes = (db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'appointments'").all() as { name: string }[]).map(
+  const indexes = (await db.prepare("SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'appointments'").all() as { name: string }[]).map(
     (i) => i.name,
   );
   expect(indexes).toEqual(expect.arrayContaining(["appointments_slot", "appointments_customer"]));
-  expect((db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys).toBe(1);
-  expect(db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
+  expect((await db.prepare("PRAGMA foreign_keys").get() as { foreign_keys: number }).foreign_keys).toBe(1);
+  expect(await db.prepare("PRAGMA foreign_key_check").all()).toEqual([]);
 });
 
-test("migration is idempotent", () => {
+test("migration is idempotent", async () => {
   const path = legacyDbPath();
   const first = createDb(path);
-  const before = rows(first);
-  first.close();
+  const before = await rows(first);
+  await first.close();
   const second = createDb(path);
-  expect(rows(second)).toEqual(before);
-  const sql = (second.prepare("SELECT sql FROM sqlite_master WHERE name = 'appointments'").get() as { sql: string }).sql;
+  expect(await rows(second)).toEqual(before);
+  const sql = (await second.prepare("SELECT sql FROM sqlite_master WHERE name = 'appointments'").get() as { sql: string }).sql;
   expect(sql).not.toContain("pending_payment");
 });

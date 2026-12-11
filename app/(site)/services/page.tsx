@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Services" };
 async function ServiceList() {
   // node:sqlite is synchronous; io() keeps this query out of the prerendered shell.
   await io();
-  const services = listServices(getDb(), { activeOnly: true });
+  const services = await listServices(getDb(), { activeOnly: true });
   return (
     <List hasDividers>
       {services.map((s) => (

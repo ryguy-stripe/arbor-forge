@@ -13,9 +13,9 @@ export const SATURDAY = "2026-12-05";
 export async function seededDb(): Promise<{ db: Db; customerId: number; otherCustomerId: number }> {
   const db = createDb(":memory:");
   await seedDatabase(db, { adminEmail: "admin@example.com", adminPassword: "pw" });
-  const make = (email: string) =>
-    createUser(db, { email, name: "Customer", passwordHash: "x", role: "customer", stripeCustomerId: `cus_${email}` }).id;
-  return { db, customerId: make("test@example.com"), otherCustomerId: make("test2@example.com") };
+  const make = async (email: string) =>
+    (await createUser(db, { email, name: "Customer", passwordHash: "x", role: "customer", stripeCustomerId: `cus_${email}` })).id;
+  return { db, customerId: await make("test@example.com"), otherCustomerId: await make("test2@example.com") };
 }
 
 export function minutesAfter(date: Date, minutes: number): Date {

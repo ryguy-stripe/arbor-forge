@@ -19,7 +19,7 @@ const frame: CSSProperties = { position: "relative", isolation: "isolate", minHe
 
 async function Booking() {
   await requireCustomer();
-  const services = listServices(getDb(), { activeOnly: true });
+  const services = await listServices(getDb(), { activeOnly: true });
   return <BookingWizard services={services} minDate={addDays(todayLocal(new Date()), 1)} />;
 }
 

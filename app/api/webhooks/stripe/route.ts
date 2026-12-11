@@ -21,6 +21,6 @@ export async function POST(request: Request) {
     return Response.json({ error: "Invalid signature" }, { status: 400 });
   }
 
-  handleStripeEvent(getDb(), event, new Date());
+  await handleStripeEvent(getDb(), event, new Date());
   return Response.json({ received: true });
 }

@@ -36,7 +36,7 @@ function fakeStripe() {
 
 async function weekendBooking() {
   const ctx = await seededDb();
-  const result = createBooking(
+  const result = await createBooking(
     ctx.db,
     { customerId: ctx.customerId, serviceId: SERVICE.trimming, date: SATURDAY, slot: "10-12", address: "1 Cedar Lane", notes: "" },
     NOW,
@@ -69,14 +69,14 @@ test("the PaymentIntent is card-only, server-priced and idempotent", async () =>
   expect(params).not.toHaveProperty("setup_future_usage");
   expect(options).toEqual({ idempotencyKey: `appointment-${appointment.id}-${appointment.paymentKey}` });
   expect(appointment.paymentKey).toMatch(/^[0-9a-f-]{36}$/);
-  expect(getAppointment(db, appointment.id)!.stripePaymentIntentId).toBe("pi_new");
+  expect((await getAppointment(db, appointment.id))!.stripePaymentIntentId).toBe("pi_new");
 });
 
 test("an appointment reuses its existing PaymentIntent", async () => {
   const { db, appointment } = await weekendBooking();
-  setPaymentIntentId(db, appointment.id, "pi_existing");
+  await setPaymentIntentId(db, appointment.id, "pi_existing");
   const { fake, stripe } = fakeStripe();
-  const pi = await getOrCreatePaymentIntent(stripe, db, getAppointment(db, appointment.id)!);
+  const pi = await getOrCreatePaymentIntent(stripe, db, (await getAppointment(db, appointment.id))!);
   expect(pi.id).toBe("pi_existing");
   expect(fake.paymentIntents.create).not.toHaveBeenCalled();
 });
@@ -116,15 +116,15 @@ test("detachSavedCard detaches the customer's own card", async () => {
 
 test("syncAppointmentFromPaymentIntent confirms a paid appointment", async () => {
   const { db, appointment } = await weekendBooking();
-  setPaymentIntentId(db, appointment.id, "pi_paid");
+  await setPaymentIntentId(db, appointment.id, "pi_paid");
   const pi = { id: "pi_paid", status: "succeeded", metadata: { appointment_id: String(appointment.id) }, last_payment_error: null };
-  expect(syncAppointmentFromPaymentIntent(db, pi as unknown as Stripe.PaymentIntent, NOW)?.status).toBe("confirmed");
+  expect((await syncAppointmentFromPaymentIntent(db, pi as unknown as Stripe.PaymentIntent, NOW))?.status).toBe("confirmed");
 });
 
 test("syncAppointmentFromPaymentIntent ignores PaymentIntents without an appointment", async () => {
   const { db } = await seededDb();
   const pi = { id: "pi_x", status: "succeeded", metadata: {}, last_payment_error: null };
-  expect(syncAppointmentFromPaymentIntent(db, pi as unknown as Stripe.PaymentIntent, NOW)).toBeNull();
+  expect(await syncAppointmentFromPaymentIntent(db, pi as unknown as Stripe.PaymentIntent, NOW)).toBeNull();
   const unknown = { ...pi, metadata: { appointment_id: "999" } };
-  expect(syncAppointmentFromPaymentIntent(db, unknown as unknown as Stripe.PaymentIntent, NOW)).toBeNull();
+  expect(await syncAppointmentFromPaymentIntent(db, unknown as unknown as Stripe.PaymentIntent, NOW)).toBeNull();
 });

@@ -20,8 +20,8 @@ export async function saveService(_prev: SaveState, form: FormData): Promise<Sav
   };
   const id = Number(form.get("id") || 0);
   try {
-    if (id) updateService(getDb(), id, input);
-    else createService(getDb(), input);
+    if (id) await updateService(getDb(), id, input);
+    else await createService(getDb(), input);
   } catch (error) {
     if (error instanceof ValidationError) return { error: error.message };
     throw error;
@@ -32,6 +32,6 @@ export async function saveService(_prev: SaveState, form: FormData): Promise<Sav
 
 export async function toggleService(id: number, active: boolean): Promise<void> {
   await requireAdmin();
-  setServiceActive(getDb(), id, active);
+  await setServiceActive(getDb(), id, active);
   refresh();
 }
