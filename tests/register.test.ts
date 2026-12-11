@@ -39,7 +39,7 @@ test("if Stripe fails, no account is left behind", async () => {
       throw new Error("Stripe down");
     }, input),
   ).rejects.toThrow("Stripe down");
-  expect(db.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 0 });
+  expect(await db.prepare("SELECT COUNT(*) AS n FROM users").get()).toEqual({ n: 0 });
 });
 
 test("authenticate accepts the right password and rejects anything else the same way", async () => {

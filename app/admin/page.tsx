@@ -25,8 +25,10 @@ async function Appointments({ searchParams }: { searchParams: Promise<Record<str
   const status = STATUSES.find((s) => s === params.status);
   const date = typeof params.date === "string" && isValidDate(params.date) ? params.date : undefined;
   const db = getDb();
-  const technicians = listTechnicians(db);
-  const appointments = listAppointmentsForAdmin(db, { status, date });
+  const [technicians, appointments] = await Promise.all([
+    listTechnicians(db),
+    listAppointmentsForAdmin(db, { status, date }),
+  ]);
 
   const rows = appointments.map((a) => {
     const display = appointmentStatus(a);

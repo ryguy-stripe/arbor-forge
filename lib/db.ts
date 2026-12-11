@@ -1,8 +1,23 @@
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { createClient, type Client, type Transaction } from "@libsql/client/web";
 
-export type Db = DatabaseSync;
+type SqlValue = string | number | bigint | null;
+
+export type DbConnection = {
+  prepare(sql: string): {
+    get<T = Record<string, unknown>>(...args: SqlValue[]): Promise<T | undefined>;
+    all<T = Record<string, unknown>>(...args: SqlValue[]): Promise<T[]>;
+    run(...args: SqlValue[]): Promise<{ changes: number | bigint; lastInsertRowid?: number | bigint }>;
+  };
+};
+
+export type Db = DbConnection & {
+  exec(sql: string): Promise<void>;
+  transaction<T>(fn: (connection: DbConnection) => Promise<T>): Promise<T>;
+  close(): Promise<void>;
+};
 
 const APPOINTMENT_COLUMNS = `
   id INTEGER PRIMARY KEY,
@@ -76,7 +91,7 @@ CREATE TABLE IF NOT EXISTS appointments (${APPOINTMENT_COLUMNS});
 ${APPOINTMENT_INDEXES}`;
 
 /** Adds columns introduced after a database was first created. */
-function migrate(db: Db) {
+function migrate(db: DatabaseSync) {
   const columns = (db.prepare("PRAGMA table_info(appointments)").all() as { name: string }[]).map((c) => c.name);
   if (!columns.includes("payment_key")) db.exec("ALTER TABLE appointments ADD COLUMN payment_key TEXT");
   migrateToBookedStatus(db);
@@ -88,7 +103,7 @@ function migrate(db: Db) {
  * Pending bookings that still held a slot (or had a payment started) become
  * booked; abandoned ones become cancelled, since their slot was released.
  */
-function migrateToBookedStatus(db: Db) {
+function migrateToBookedStatus(db: DatabaseSync) {
   const table = db.prepare("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'appointments'").get() as
     | { sql: string }
     | undefined;
@@ -99,7 +114,8 @@ function migrateToBookedStatus(db: Db) {
   // foreign_keys can only be changed outside a transaction.
   db.exec("PRAGMA foreign_keys = OFF");
   try {
-    transaction(db, () => {
+    db.exec("BEGIN IMMEDIATE");
+    try {
       db.exec(`CREATE TABLE appointments_new (${APPOINTMENT_COLUMNS})`);
       db.prepare(
         `INSERT INTO appointments_new (${copied}, status)
@@ -114,7 +130,11 @@ function migrateToBookedStatus(db: Db) {
       db.exec("DROP TABLE appointments");
       db.exec("ALTER TABLE appointments_new RENAME TO appointments");
       db.exec(APPOINTMENT_INDEXES);
-    });
+      db.exec("COMMIT");
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
   } finally {
     db.exec("PRAGMA foreign_keys = ON");
   }
@@ -128,7 +148,87 @@ export function createDb(path: string): Db {
   if (path !== ":memory:") db.exec("PRAGMA journal_mode = WAL");
   db.exec(SCHEMA);
   migrate(db);
-  return db;
+
+  // A transaction spans awaits with the shared interface. Queue other local
+  // requests so they can't accidentally run on the connection mid-transaction.
+  let pending = Promise.resolve();
+  const enqueue = <T>(fn: () => T | Promise<T>): Promise<T> => {
+    const result = pending.then(fn);
+    pending = result.then(() => undefined, () => undefined);
+    return result;
+  };
+  const tx = sqliteConnection(db, async (fn) => fn());
+  return {
+    ...sqliteConnection(db, enqueue),
+    exec: (sql) => enqueue(() => db.exec(sql)),
+    close: () => enqueue(() => db.close()),
+    transaction: (fn) => enqueue(async () => {
+      db.exec("BEGIN IMMEDIATE");
+      try {
+        const result = await fn(tx);
+        db.exec("COMMIT");
+        return result;
+      } catch (error) {
+        db.exec("ROLLBACK");
+        throw error;
+      }
+    }),
+  };
+}
+
+function sqliteConnection(db: DatabaseSync, schedule: <T>(fn: () => T) => Promise<T>): DbConnection {
+  return {
+    prepare(sql) {
+      return {
+        get: <T>(...args: SqlValue[]) => schedule(() => db.prepare(sql).get(...args) as T | undefined),
+        all: <T>(...args: SqlValue[]) => schedule(() => db.prepare(sql).all(...args) as T[]),
+        run: (...args) => schedule(() => db.prepare(sql).run(...args)),
+      };
+    },
+  };
+}
+
+function tursoConnection(client: Client | Transaction): DbConnection {
+  return {
+    prepare(sql) {
+      const execute = (args: SqlValue[]) => client.execute({ sql, args });
+      return {
+        get: async <T>(...args: SqlValue[]) => (await execute(args)).rows[0] as T | undefined,
+        all: async <T>(...args: SqlValue[]) => (await execute(args)).rows as T[],
+        run: async (...args) => {
+          const result = await execute(args);
+          return { changes: result.rowsAffected, lastInsertRowid: result.lastInsertRowid };
+        },
+      };
+    },
+  };
+}
+
+export function createTursoDb(url: string, authToken: string): Db {
+  const client = createClient({ url, authToken });
+  return {
+    ...tursoConnection(client),
+    exec: (sql) => client.executeMultiple(sql),
+    close: async () => client.close(),
+    async transaction(fn) {
+      const tx = await client.transaction("write");
+      try {
+        const result = await fn(tursoConnection(tx));
+        await tx.commit();
+        return result;
+      } catch (error) {
+        if (!tx.closed) await tx.rollback().catch(() => undefined);
+        throw error;
+      } finally {
+        tx.close();
+      }
+    },
+  };
+}
+
+/** Apply the current schema once before a new remote database is used. */
+export function initializeDatabase(db: Db): Promise<void> {
+  return db.exec(SCHEMA);
 }
 
 const globalForDb = globalThis as unknown as { arborForgeDb?: Db };
@@ -136,20 +236,11 @@ const globalForDb = globalThis as unknown as { arborForgeDb?: Db };
 /** The app's shared database. Kept on globalThis so dev hot reloads reuse it. */
 export function getDb(): Db {
   if (!globalForDb.arborForgeDb) {
-    globalForDb.arborForgeDb = createDb(process.env.DATABASE_PATH || "data/arborforge.db");
+    const { TURSO_DATABASE_URL: url, TURSO_AUTH_TOKEN: token } = process.env;
+    if ((url || token || process.env.VERCEL === "1") && (!url || !token)) {
+      throw new Error("Set TURSO_DATABASE_URL and TURSO_AUTH_TOKEN to connect Arbor Forge to Turso.");
+    }
+    globalForDb.arborForgeDb = url && token ? createTursoDb(url, token) : createDb(process.env.DATABASE_PATH || "data/arborforge.db");
   }
   return globalForDb.arborForgeDb;
-}
-
-/** Runs `fn` in a write transaction, rolling back if it throws. */
-export function transaction<T>(db: Db, fn: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = fn();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
 }

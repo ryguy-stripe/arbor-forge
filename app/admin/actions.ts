@@ -14,7 +14,7 @@ const ASSIGN_ERRORS: Record<AssignFailure, string> = {
 
 export async function assignTechnicianAction(appointmentId: number, technicianId: number): Promise<{ error?: string }> {
   await requireAdmin();
-  const result = assignTechnician(getDb(), appointmentId, technicianId);
+  const result = await assignTechnician(getDb(), appointmentId, technicianId);
   if (!result.ok) return { error: ASSIGN_ERRORS[result.reason] };
   refresh();
   return {};
@@ -22,7 +22,7 @@ export async function assignTechnicianAction(appointmentId: number, technicianId
 
 export async function setStatusAction(appointmentId: number, status: "completed" | "cancelled"): Promise<{ error?: string }> {
   await requireAdmin();
-  if (!setAppointmentStatus(getDb(), appointmentId, status)) {
+  if (!(await setAppointmentStatus(getDb(), appointmentId, status))) {
     return { error: status === "completed" ? "Only paid appointments can be completed." : "This appointment can't be cancelled." };
   }
   refresh();

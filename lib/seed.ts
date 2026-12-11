@@ -1,5 +1,5 @@
 import { hashPassword } from "@/lib/auth/password";
-import { transaction, type Db } from "@/lib/db";
+import type { Db, DbConnection } from "@/lib/db";
 
 const SERVICES = [
   { name: "Tree Trimming", description: "Crown thinning, raising and deadwood removal to keep trees healthy and clear of structures.", priceCents: 35000, durationMinutes: 120 },
@@ -21,33 +21,37 @@ const TECHNICIANS = [
 
 export type SeedOptions = { adminEmail: string; adminPassword: string };
 
-/** Creates the admin account and sample catalogue. Safe to run repeatedly. */
-export async function seedDatabase(db: Db, { adminEmail, adminPassword }: SeedOptions): Promise<void> {
-  const email = adminEmail.trim().toLowerCase();
-  if (db.prepare("SELECT 1 FROM users WHERE email = ?").get(email)) return;
-
-  const passwordHash = await hashPassword(adminPassword);
-  transaction(db, () => {
-    db.prepare(
-      "INSERT INTO users (email, password_hash, role, name, created_at) VALUES (?, ?, 'admin', 'Arbor Forge Admin', ?)",
-    ).run(email, passwordHash, new Date().toISOString());
-
-    if ((db.prepare("SELECT COUNT(*) AS n FROM services").get() as { n: number }).n > 0) return;
-
-    const serviceIds = new Map<string, number>();
-    const insertService = db.prepare(
-      "INSERT INTO services (name, description, price_cents, duration_minutes) VALUES (?, ?, ?, ?)",
-    );
-    for (const s of SERVICES) {
-      const { lastInsertRowid } = insertService.run(s.name, s.description, s.priceCents, s.durationMinutes);
-      serviceIds.set(s.name, Number(lastInsertRowid));
+/** Creates the sample catalogue and, if provided, an admin account. Safe to run repeatedly. */
+export async function seedDatabase(db: Db, admin?: SeedOptions): Promise<void> {
+  const email = admin?.adminEmail.trim().toLowerCase();
+  const passwordHash = admin && await hashPassword(admin.adminPassword);
+  await db.transaction(async (tx) => {
+    if (email && passwordHash) {
+      await tx.prepare(
+        `INSERT INTO users (email, password_hash, role, name, created_at) VALUES (?, ?, 'admin', 'Arbor Forge Admin', ?)
+         ON CONFLICT(email) DO NOTHING`,
+      ).run(email, passwordHash, new Date().toISOString());
     }
-
-    const insertTech = db.prepare("INSERT INTO technicians (name, email, phone) VALUES (?, ?, ?)");
-    const qualify = db.prepare("INSERT INTO technician_services (technician_id, service_id) VALUES (?, ?)");
-    for (const t of TECHNICIANS) {
-      const { lastInsertRowid } = insertTech.run(t.name, t.email, t.phone);
-      for (const name of t.services) qualify.run(Number(lastInsertRowid), serviceIds.get(name)!);
-    }
+    await seedCatalog(tx);
   });
+}
+
+async function seedCatalog(tx: DbConnection): Promise<void> {
+  if (await tx.prepare("SELECT 1 FROM services LIMIT 1").get()) return;
+
+  const serviceIds = new Map<string, number>();
+  const insertService = tx.prepare(
+    "INSERT INTO services (name, description, price_cents, duration_minutes) VALUES (?, ?, ?, ?)",
+  );
+  for (const s of SERVICES) {
+    const { lastInsertRowid } = await insertService.run(s.name, s.description, s.priceCents, s.durationMinutes);
+    serviceIds.set(s.name, Number(lastInsertRowid));
+  }
+
+  const insertTech = tx.prepare("INSERT INTO technicians (name, email, phone) VALUES (?, ?, ?)");
+  const qualify = tx.prepare("INSERT INTO technician_services (technician_id, service_id) VALUES (?, ?)");
+  for (const t of TECHNICIANS) {
+    const { lastInsertRowid } = await insertTech.run(t.name, t.email, t.phone);
+    for (const name of t.services) await qualify.run(Number(lastInsertRowid), serviceIds.get(name)!);
+  }
 }

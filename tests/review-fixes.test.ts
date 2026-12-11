@@ -14,13 +14,13 @@ import { MONDAY, minutesAfter, NOW, seededDb, SERVICE } from "./helpers";
 
 async function booking() {
   const ctx = await seededDb();
-  const r = createBooking(
+  const r = await createBooking(
     ctx.db,
     { customerId: ctx.customerId, serviceId: SERVICE.trimming, date: MONDAY, slot: "10-12", address: "x", notes: "" },
     NOW,
   );
   if (!r.ok) throw new Error(r.reason);
-  return { ...ctx, appointment: r.appointment, customer: findUserById(ctx.db, ctx.customerId)! };
+  return { ...ctx, appointment: r.appointment, customer: (await findUserById(ctx.db, ctx.customerId))! };
 }
 
 function fakeStripe(status = "requires_payment_method") {
@@ -52,29 +52,29 @@ test("idempotency keys differ for appointment #1 in two fresh databases", async 
 // Finding 2: status transitions are guarded and the confirmation page reflects reality.
 test("only confirmed appointments can be completed; completed ones can't be cancelled", async () => {
   const { db, appointment } = await booking();
-  expect(setAppointmentStatus(db, appointment.id, "completed")).toBe(false);
-  expect(getAppointment(db, appointment.id)!.status).toBe("booked");
-  db.prepare("UPDATE appointments SET status = 'confirmed' WHERE id = ?").run(appointment.id);
-  expect(setAppointmentStatus(db, appointment.id, "completed")).toBe(true);
-  expect(setAppointmentStatus(db, appointment.id, "cancelled")).toBe(false);
-  expect(getAppointment(db, appointment.id)!.status).toBe("completed");
+  expect(await setAppointmentStatus(db, appointment.id, "completed")).toBe(false);
+  expect((await getAppointment(db, appointment.id))!.status).toBe("booked");
+  await db.prepare("UPDATE appointments SET status = 'confirmed' WHERE id = ?").run(appointment.id);
+  expect(await setAppointmentStatus(db, appointment.id, "completed")).toBe(true);
+  expect(await setAppointmentStatus(db, appointment.id, "cancelled")).toBe(false);
+  expect((await getAppointment(db, appointment.id))!.status).toBe("completed");
 });
 
 test("the confirmation page only says 'paid' for paid appointments", async () => {
   const { db, appointment } = await booking();
-  expect(confirmationState(getAppointment(db, appointment.id)!)).toBe("booked");
-  setAppointmentStatus(db, appointment.id, "cancelled");
-  expect(confirmationState(getAppointment(db, appointment.id)!)).toBe("cancelled");
-  db.prepare("UPDATE appointments SET status = 'completed', paid_at = 'x' WHERE id = ?").run(appointment.id);
-  expect(confirmationState(getAppointment(db, appointment.id)!)).toBe("paid");
-  db.prepare("UPDATE appointments SET status = 'booked', paid_at = NULL, payment_status = 'processing' WHERE id = ?").run(appointment.id);
-  expect(confirmationState(getAppointment(db, appointment.id)!)).toBe("processing");
+  expect(confirmationState((await getAppointment(db, appointment.id))!)).toBe("booked");
+  await setAppointmentStatus(db, appointment.id, "cancelled");
+  expect(confirmationState((await getAppointment(db, appointment.id))!)).toBe("cancelled");
+  await db.prepare("UPDATE appointments SET status = 'completed', paid_at = 'x' WHERE id = ?").run(appointment.id);
+  expect(confirmationState((await getAppointment(db, appointment.id))!)).toBe("paid");
+  await db.prepare("UPDATE appointments SET status = 'booked', paid_at = NULL, payment_status = 'processing' WHERE id = ?").run(appointment.id);
+  expect(confirmationState((await getAppointment(db, appointment.id))!)).toBe("processing");
 });
 
 // Finding 3: a payment that succeeded but was never recorded is recovered, not retried.
 test("preparing a payment whose PaymentIntent already succeeded records it instead of retrying", async () => {
   const { db, appointment, customer } = await booking();
-  setPaymentIntentId(db, appointment.id, "pi_done");
+  await setPaymentIntentId(db, appointment.id, "pi_done");
   const { fake, stripe } = fakeStripe("succeeded");
   fake.paymentIntents.retrieve.mockResolvedValue({
     id: "pi_done", status: "succeeded", client_secret: "s", metadata: { appointment_id: String(appointment.id) }, last_payment_error: null,
@@ -82,5 +82,5 @@ test("preparing a payment whose PaymentIntent already succeeded records it inste
   const result = await prepareCardConfirmation(stripe, db, { appointmentId: appointment.id, customer, saveCard: true }, minutesAfter(NOW, 90));
   expect(result).toEqual({ ok: false, alreadyPaid: true, error: "This appointment is already paid." });
   expect(fake.paymentIntents.update).not.toHaveBeenCalled();
-  expect(getAppointment(db, appointment.id)!.status).toBe("confirmed");
+  expect((await getAppointment(db, appointment.id))!.status).toBe("confirmed");
 });

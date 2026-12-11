@@ -24,7 +24,7 @@ export const metadata: Metadata = { title: "Payment" };
 async function Payment({ params }: { params: Promise<{ appointmentId: string }> }) {
   const customer = await requireCustomer();
   const db = getDb();
-  const appointment = getAppointmentForCustomer(db, Number((await params).appointmentId), customer.id);
+  const appointment = await getAppointmentForCustomer(db, Number((await params).appointmentId), customer.id);
   if (!appointment) notFound();
   if (appointment.status !== "booked") redirect(`/book/${appointment.id}/confirmation`);
 
@@ -35,7 +35,7 @@ async function Payment({ params }: { params: Promise<{ appointmentId: string }> 
   // Already paid (e.g. the tab closed before the confirmation page loaded):
   // record it and show the confirmation instead of asking to pay again.
   if (paymentIntent.status === "succeeded" || paymentIntent.status === "processing") {
-    syncAppointmentFromPaymentIntent(db, paymentIntent, new Date());
+    await syncAppointmentFromPaymentIntent(db, paymentIntent, new Date());
     redirect(`/book/${appointment.id}/confirmation`);
   }
   const savedCards = customer.stripeCustomerId ? await listSavedCards(stripe, customer.stripeCustomerId) : [];

@@ -23,6 +23,12 @@ Open [localhost:3000](http://localhost:3000).
 
 Use Stripe **test mode** keys only. Test cards are listed in the integration map.
 
+## Deploying on Vercel
+
+Connect a libSQL database through the [Turso Cloud integration](https://vercel.com/marketplace/tursocloud). It adds `TURSO_DATABASE_URL` and `TURSO_AUTH_TOKEN` to your Vercel environment. Keep the Turso token server-side. If you enable this for previews, use a separate database so preview changes stay out of production. Previews without a database can build, but their database-backed pages need a connection to run.
+
+Vercel's build initializes the schema and populates an empty catalog with sample services and technicians. Set `ADMIN_EMAIL` and `ADMIN_PASSWORD` in Vercel to seed the admin account as well. Running the seed again preserves existing rows and passwords. To initialize a database manually, set the Turso variables locally in an ignored `.env.local` or in the shell and run `npm run seed` (add `-- --catalog-only` for the catalog without an admin). Without Turso variables, local development uses the SQLite file.
+
 ## Booking rules
 
 - **Weekdays:** 8 AM–4 PM, in two-hour slots.

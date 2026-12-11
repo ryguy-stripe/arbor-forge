@@ -23,7 +23,7 @@ export async function prepareCardConfirmation(
   opts: { appointmentId: number; customer: User; saveCard: boolean; savedPaymentMethodId?: string },
   now: Date,
 ): Promise<PrepareResult> {
-  const appointment = getAppointmentForCustomer(db, opts.appointmentId, opts.customer.id);
+  const appointment = await getAppointmentForCustomer(db, opts.appointmentId, opts.customer.id);
   if (!appointment) return { ok: false, error: "Appointment not found." };
   if (appointment.status === "cancelled") return { ok: false, error: "This appointment was cancelled." };
   if (appointment.status !== "booked") return ALREADY_PAID;
@@ -33,7 +33,7 @@ export async function prepareCardConfirmation(
   if (appointment.stripePaymentIntentId) {
     const existing = await getOrCreatePaymentIntent(stripe, db, appointment);
     if (existing.status === "succeeded" || existing.status === "processing") {
-      syncAppointmentFromPaymentIntent(db, existing, now);
+      await syncAppointmentFromPaymentIntent(db, existing, now);
       return ALREADY_PAID;
     }
   }

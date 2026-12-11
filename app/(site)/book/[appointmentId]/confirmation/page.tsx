@@ -32,7 +32,7 @@ function Money({ label, cents }: { label: string; cents: number }) {
 async function Confirmation({ params }: { params: Promise<{ appointmentId: string }> }) {
   const customer = await requireCustomer();
   const db = getDb();
-  let appointment = getAppointmentForCustomer(db, Number((await params).appointmentId), customer.id);
+  let appointment = await getAppointmentForCustomer(db, Number((await params).appointmentId), customer.id);
   if (!appointment) notFound();
 
   // Webhook-free confirmation: ask Stripe for the PaymentIntent's status and
@@ -41,7 +41,7 @@ async function Confirmation({ params }: { params: Promise<{ appointmentId: strin
   if (appointment.stripePaymentIntentId) {
     paymentIntent = await retrievePaymentIntent(getStripe(), appointment.stripePaymentIntentId);
     if (shouldSyncPayment(appointment)) {
-      appointment = syncAppointmentFromPaymentIntent(db, paymentIntent, new Date()) ?? appointment;
+      appointment = (await syncAppointmentFromPaymentIntent(db, paymentIntent, new Date())) ?? appointment;
     }
   }
 

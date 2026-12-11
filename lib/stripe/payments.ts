@@ -24,7 +24,7 @@ export async function createStripeCustomer(
 export async function getOrCreatePaymentIntent(stripe: Stripe, db: Db, appointment: Appointment): Promise<Stripe.PaymentIntent> {
   if (appointment.stripePaymentIntentId) return stripe.paymentIntents.retrieve(appointment.stripePaymentIntentId);
 
-  const customer = findUserById(db, appointment.customerId)?.stripeCustomerId;
+  const customer = (await findUserById(db, appointment.customerId))?.stripeCustomerId;
   if (!customer) throw new Error(`Customer ${appointment.customerId} has no Stripe Customer`);
 
   const paymentIntent = await stripe.paymentIntents.create(
@@ -45,7 +45,7 @@ export async function getOrCreatePaymentIntent(stripe: Stripe, db: Db, appointme
     },
     { idempotencyKey: `appointment-${appointment.id}-${appointment.paymentKey ?? appointment.createdAt}` },
   );
-  setPaymentIntentId(db, appointment.id, paymentIntent.id);
+  await setPaymentIntentId(db, appointment.id, paymentIntent.id);
   return paymentIntent;
 }
 

@@ -1,4 +1,4 @@
-import type { Db } from "@/lib/db";
+import type { DbConnection } from "@/lib/db";
 
 export type Role = "customer" | "admin";
 
@@ -37,26 +37,27 @@ export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
 
-export function createUser(
-  db: Db,
+export async function createUser(
+  db: DbConnection,
   input: { email: string; name: string; passwordHash: string; role: Role; stripeCustomerId: string | null },
-): User {
+): Promise<User> {
   const email = normalizeEmail(input.email);
-  if (findUserByEmail(db, email)) throw new EmailTakenError();
-  const { lastInsertRowid } = db
+  const row = await db
     .prepare(
-      "INSERT INTO users (email, password_hash, role, name, stripe_customer_id, created_at) VALUES (?, ?, ?, ?, ?, ?)",
+      `INSERT INTO users (email, password_hash, role, name, stripe_customer_id, created_at) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(email) DO NOTHING RETURNING *`,
     )
-    .run(email, input.passwordHash, input.role, input.name.trim(), input.stripeCustomerId, new Date().toISOString());
-  return findUserById(db, Number(lastInsertRowid))!;
+    .get<UserRow>(email, input.passwordHash, input.role, input.name.trim(), input.stripeCustomerId, new Date().toISOString());
+  if (!row) throw new EmailTakenError();
+  return toUser(row);
 }
 
-export function findUserByEmail(db: Db, email: string): (User & { passwordHash: string }) | null {
-  const row = db.prepare("SELECT * FROM users WHERE email = ?").get(normalizeEmail(email)) as UserRow | undefined;
+export async function findUserByEmail(db: DbConnection, email: string): Promise<(User & { passwordHash: string }) | null> {
+  const row = await db.prepare("SELECT * FROM users WHERE email = ?").get<UserRow>(normalizeEmail(email));
   return row ? { ...toUser(row), passwordHash: row.password_hash } : null;
 }
 
-export function findUserById(db: Db, id: number): User | null {
-  const row = db.prepare("SELECT * FROM users WHERE id = ?").get(id) as UserRow | undefined;
+export async function findUserById(db: DbConnection, id: number): Promise<User | null> {
+  const row = await db.prepare("SELECT * FROM users WHERE id = ?").get<UserRow>(id);
   return row ? toUser(row) : null;
 }

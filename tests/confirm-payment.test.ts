@@ -23,15 +23,15 @@ function fakeStripe() {
 
 async function consultation() {
   const ctx = await seededDb();
-  const result = createBooking(
+  const result = await createBooking(
     ctx.db,
     { customerId: ctx.customerId, serviceId: SERVICE.consultation, date: MONDAY, slot: "10-12", address: "1 Cedar Lane", notes: "" },
     NOW,
   );
   if (!result.ok) throw new Error(result.reason);
-  setPaymentIntentId(ctx.db, result.appointment.id, "pi_1");
-  const customer = findUserById(ctx.db, ctx.customerId)!;
-  const other = findUserById(ctx.db, ctx.otherCustomerId)!;
+  await setPaymentIntentId(ctx.db, result.appointment.id, "pi_1");
+  const customer = (await findUserById(ctx.db, ctx.customerId))!;
+  const other = (await findUserById(ctx.db, ctx.otherCustomerId))!;
   return { ...ctx, id: result.appointment.id, customer, other };
 }
 
@@ -83,7 +83,7 @@ test("a booked appointment can be paid after its date", async () => {
 
 test("a cancelled appointment can't be paid", async () => {
   const { db, id, customer } = await consultation();
-  db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ?").run(id);
+  await db.prepare("UPDATE appointments SET status = 'cancelled' WHERE id = ?").run(id);
   const { fake, stripe } = fakeStripe();
   expect(await prepareCardConfirmation(stripe, db, { appointmentId: id, customer, saveCard: false }, NOW)).toEqual({
     ok: false,
@@ -103,12 +103,12 @@ test("a second tab sees the appointment as already paid", async () => {
     alreadyPaid: true,
     error: "This appointment is already paid.",
   });
-  expect(getAppointment(db, id)!.status).toBe("confirmed");
+  expect((await getAppointment(db, id))!.status).toBe("confirmed");
 });
 
 test("an already-paid appointment can't be paid again", async () => {
   const { db, id, customer } = await consultation();
-  db.prepare("UPDATE appointments SET status = 'confirmed' WHERE id = ?").run(id);
+  await db.prepare("UPDATE appointments SET status = 'confirmed' WHERE id = ?").run(id);
   const { stripe } = fakeStripe();
   expect(await prepareCardConfirmation(stripe, db, { appointmentId: id, customer, saveCard: false }, NOW)).toEqual({
     ok: false,
